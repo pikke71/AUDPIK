@@ -773,18 +773,12 @@
 
         let preloadedNext = { trackId: null, blobUrl: null, inProgress: false };
         let wakeLockSentinel = null;
-        let stallTimer = null;
-        let lastObservedTime = -1;
 
         let sleepEndTime = null;
         let sleepInterval = null;
 
         const audio = document.getElementById('main-audio-player');
         audio.volume = userVolume;
-        let audioCtx = null;
-        let analyser = null;
-        let freqData = null;
-        let visualizerStarted = false;
 
         function saveTokenToStorage(token, expiresInSec) {
             accessToken = token;
@@ -841,55 +835,11 @@
             }
         }
 
-        function resetStallWatchdog() {
-            if (stallTimer) clearInterval(stallTimer);
-            lastObservedTime = -1;
-            stallTimer = setInterval(() => {
-                if (!audio.src || audio.paused || audio.ended) {
-                    lastObservedTime = -1;
-                    return;
-                }
-                const cur = Number(audio.currentTime.toFixed(1));
-                if (cur === lastObservedTime && cur > 0) {
-                    const nextPos = Math.min((audio.duration || cur + 1) - 0.5, audio.currentTime + 0.4);
-                    try {
-                        audio.currentTime = nextPos;
-                        audio.play().catch(() => {});
-                    } catch (e) {}
-                }
-                lastObservedTime = cur;
-            }, 3000);
-        }
-
-        function initAudioVisualizer() {
-            if (!visualizerStarted) {
-                visualizerStarted = true;
-                drawVisualizer();
-            }
-            if (audioCtx) {
-                if (audioCtx.state === 'suspended') audioCtx.resume();
-                return;
-            }
-            try {
-                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-                audioCtx = new AudioContextClass();
-                const source = audioCtx.createMediaElementSource(audio);
-                analyser = audioCtx.createAnalyser();
-                analyser.fftSize = 64;
-                freqData = new Uint8Array(analyser.frequencyBinCount);
-                source.connect(analyser);
-                analyser.connect(audioCtx.destination);
-            } catch (e) {}
-        }
-
         function drawVisualizer() {
             requestAnimationFrame(drawVisualizer);
             const canvases = document.querySelectorAll('canvas.inline-freq-canvas');
             if (!canvases.length) return;
-
-            if (analyser && !audio.paused && freqData) {
-                analyser.getByteFrequencyData(freqData);
-            }
+            const now = Date.now() / 140;
 
             canvases.forEach(canvas => {
                 const ctx = canvas.getContext('2d');
@@ -901,10 +851,10 @@
                 const barWidth = 3.2;
                 const gap = 2.2;
 
-                if (analyser && !audio.paused && freqData) {
+                if (!audio.paused && audio.currentTime > 0) {
                     for (let i = 0; i < bars; i++) {
-                        const val = freqData[i + 1] || 0;
-                        const barHeight = Math.max(3, (val / 255) * (h - 4));
+                        const wave = (Math.sin(now + i * 0.75) + 1) * 0.5;
+                        const barHeight = Math.max(3, wave * (h - 5) + 2);
                         const x = 4 + i * (barWidth + gap);
                         const y = (h - barHeight) / 2;
                         ctx.fillStyle = i % 2 === 0 ? '#d3abf5' : '#b57edc';
@@ -1154,7 +1104,7 @@
         function normalizeKey(name) {
             return (name || '')
                 .normalize('NFD')
-                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[̀-ͯ]/g, '')
                 .toLowerCase()
                 .replace(/[._-]+/g, ' ')
                 .replace(/\s+/g, ' ')
@@ -1164,7 +1114,7 @@
         function getAlphaBucket(label) {
             const clean = (label || '#')
                 .normalize('NFD')
-                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[̀-ͯ]/g, '')
                 .trim();
             const firstChar = clean.charAt(0).toUpperCase();
             return (firstChar >= 'A' && firstChar <= 'Z') ? firstChar : '#';
@@ -1235,6 +1185,8 @@
         }
 
         window.onload = async () => {
+            drawVisualizer();
+
             const imgTest = new Image();
             imgTest.onload = () => {
                 document.querySelectorAll('.brand-logo-box').forEach(box => {
@@ -1348,7 +1300,7 @@
                     return;
                 } catch (e) {}
             }
-            status.innerText = "Usa Google Home o la trasmissione audio/schermo del dispositivo sulla stessa Wi-Fi.";
+            status.innerText = "Su Chrome PC: menu ⋮ > Trasmetti. Su Android: Uscita multimediale / Google Home.";
         }
 
         async function fetchAllDrivePages(baseQuery, fields) {
@@ -1422,7 +1374,6 @@
                     'files(id, name, parents, thumbnailLink)'
                 );
                 const folderAllImages = {};
-                const folderCovers = {};
                 allImages.forEach(img => {
                     if (img.parents && img.thumbnailLink) {
                         const cleanThumb = img.thumbnailLink.replace(/=s\d+/, '=s600');
@@ -1430,7 +1381,6 @@
                             if (allowedFolderIds.has(pid)) {
                                 if (!folderAllImages[pid]) folderAllImages[pid] = [];
                                 folderAllImages[pid].push({ name: (img.name || '').toLowerCase(), url: cleanThumb });
-                                if (!folderCovers[pid]) folderCovers[pid] = cleanThumb;
                             }
                         });
                     }
@@ -1957,7 +1907,7 @@
             document.getElementById('alpha-bar-container').innerHTML = '';
 
             const backAction = fromArtistKey
-                ? `openArtistAlbums('${fromArtistKey.replace(/'/g, "\\'")}')`
+                ? `openArtistAlbums('${fromArtistKey.replace(/'/g, "\'")}')`
                 : `switchView('albums')`;
             const backLabel = fromArtistKey ? `← Album di ${album.artist}` : `← Tutti gli Album`;
 
@@ -1975,7 +1925,7 @@
                         <h1 style="font-size:2.3rem; margin:6px 0;">${title}</h1>
                         <p style="color:var(--text-subdued); margin-bottom:14px;">${tracks.length} brani</p>
                         <button class="btn-primary" id="play-all-btn">▶ Riproduci Tutto</button>
-                        ${playlistName ? `<button class="tab-chip" style="margin-left:8px;" onclick="deletePlaylist('${playlistName.replace(/'/g, "\\'")}')">Elimina Playlist</button>` : ''}
+                        ${playlistName ? `<button class="tab-chip" style="margin-left:8px;" onclick="deletePlaylist('${playlistName.replace(/'/g, "\'")}')">Elimina Playlist</button>` : ''}
                     </div>
                 </div>
             `;
@@ -2009,7 +1959,7 @@
                             <button class="mini-btn" title="Avvia radio da questo brano" onclick="event.stopPropagation(); startRadioFromTrack(allTracks.find(x => x.id === '${track.id}'))">📻</button>
                             <button class="mini-btn ${isFav ? 'fav-active' : ''}" title="Preferito" onclick="event.stopPropagation(); toggleFavorite('${track.id}', this)">${isFav ? '♥' : '♡'}</button>
                             ${playlistName
-                                ? `<button class="mini-btn" onclick="event.stopPropagation(); removeFromPlaylist('${playlistName.replace(/'/g, "\\'")}', ${idx})">Rimuovi</button>`
+                                ? `<button class="mini-btn" onclick="event.stopPropagation(); removeFromPlaylist('${playlistName.replace(/'/g, "\'")}', ${idx})">Rimuovi</button>`
                                 : `<button class="mini-btn" onclick="event.stopPropagation(); openAddToPlaylistModal('${track.id}')">+ Playlist</button>`
                             }
                         </div>
@@ -2057,8 +2007,6 @@
         async function preloadNextTrackBlob() {
             const nextTr = getNextTrackObject();
             if (!nextTr || !isTokenValid()) return;
-            const isFlac = (nextTr.title || '').toLowerCase().includes('flac') || (nextTr.album || '').toLowerCase().includes('flac');
-            if (isFlac) return;
             if (preloadedNext.trackId === nextTr.id || preloadedNext.inProgress) return;
 
             clearPreloadedNext();
@@ -2236,7 +2184,6 @@
                     preloadedNext = { trackId: null, blobUrl: null, inProgress: false };
                     audio.src = currentBlobUrl;
                     await audio.play();
-                    resetStallWatchdog();
                     document.getElementById('btn-play-pause').innerText = "⏸";
                     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
                     return;
@@ -2247,18 +2194,27 @@
                     return;
                 }
 
-                const directUrl = `https://www.googleapis.com/drive/v3/files/${track.id}?alt=media&access_token=${encodeURIComponent(accessToken)}`;
-                if (currentBlobUrl) {
-                    URL.revokeObjectURL(currentBlobUrl);
-                    currentBlobUrl = null;
+                const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                });
+                if (res.status === 401) {
+                    setDriveConnectedUI(false);
+                    handleAuthClick(false, () => playCurrentTrack());
+                    return;
                 }
-                audio.src = directUrl;
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+                const blob = await res.blob();
+                if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
+                currentBlobUrl = URL.createObjectURL(blob);
+
+                audio.src = currentBlobUrl;
                 await audio.play();
-                resetStallWatchdog();
                 document.getElementById('btn-play-pause').innerText = "⏸";
                 if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
             } catch (err) {
                 console.error("Errore riproduzione:", err);
+                document.getElementById('status-msg').innerText = `Errore su "${track.title}": ${err.message || err}`;
                 document.getElementById('btn-play-pause').innerText = "▶";
             }
         }
@@ -2268,7 +2224,6 @@
             if (audio.paused) {
                 audio.play();
                 requestWakeLock();
-                resetStallWatchdog();
                 document.getElementById('btn-play-pause').innerText = "⏸";
                 if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
             } else {
