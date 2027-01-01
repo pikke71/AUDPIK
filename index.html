@@ -580,8 +580,9 @@
                 </div>
             </div>
 
-            <div style="margin-bottom: 12px;">
-                <button class="btn-primary" id="sidebar-drive-btn" style="width: 100%;" onclick="handleAuthClick(true)">☁ Connetti Google Drive</button>
+            <div style="margin-bottom: 12px; display: flex; gap: 6px;">
+                <button class="btn-primary" id="sidebar-drive-btn" style="flex: 1;" onclick="handleAuthClick(true)">☁ Connetti Google Drive</button>
+                <button class="tab-chip" title="Impostazioni Client ID" style="padding: 9px 12px;" onclick="openSettingsModal()">⚙</button>
             </div>
 
             <div class="nav-item active" id="nav-albums" onclick="switchView('albums')">
@@ -656,7 +657,10 @@
                         <div style="font-weight:700; color:var(--accent-hover); font-size:0.95rem;">Connessione a Google Drive</div>
                         <div style="font-size:0.8rem; color:var(--text-subdued);">Connetti il tuo account per leggere la cartella <strong>MUSICA</strong> e ascoltare i brani.</div>
                     </div>
-                    <button class="btn-primary" onclick="handleAuthClick(true)">Connetti Google Drive</button>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button class="tab-chip" onclick="openSettingsModal()">⚙ Imposta Client ID</button>
+                        <button class="btn-primary" onclick="handleAuthClick(true)">Connetti Google Drive</button>
+                    </div>
                 </div>
 
                 <div class="top-bar">
@@ -736,8 +740,23 @@
         </div>
     </div>
 
+    <!-- Modale Impostazioni -->
+    <div id="settings-modal" class="modal-backdrop" onclick="if(event.target===this) closeSettingsModal()">
+        <div class="modal" style="width: 400px; max-width: 92vw;">
+            <h3>⚙ Impostazioni Google Drive</h3>
+            <label style="display:block; font-size:0.82rem; color:var(--text-subdued); margin-bottom:8px;">
+                Incolla il tuo <strong>Google OAuth Client ID</strong> (termina con <code>.apps.googleusercontent.com</code>):
+            </label>
+            <input type="text" id="settings-client-id" class="search-box" style="width:100%; border-radius:8px; margin-bottom:14px;" placeholder="es. 123456789-abc.apps.googleusercontent.com">
+            <div style="display:flex; gap:8px;">
+                <button class="btn-primary" style="flex:1;" onclick="saveSettings()">Salva e Connetti</button>
+                <button class="tab-chip" onclick="closeSettingsModal()">Chiudi</button>
+            </div>
+        </div>
+    </div>
+
     <script>
-        const CLIENT_ID = 'INSERISCI_QUI_IL_TUO_CLIENT_ID.apps.googleusercontent.com';
+        const DEFAULT_CLIENT_ID = '';
         const SCOPES = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly';
         const ROOT_MUSIC_FOLDER_NAME = 'MUSICA';
         const PLAYLISTS_FILE_NAME = 'audpik_playlists.json';
@@ -779,6 +798,35 @@
 
         const audio = document.getElementById('main-audio-player');
         audio.volume = userVolume;
+
+        function getClientId() {
+            return (localStorage.getItem('audpik_client_id') || DEFAULT_CLIENT_ID).trim();
+        }
+
+        function openSettingsModal() {
+            document.getElementById('settings-client-id').value = getClientId();
+            document.getElementById('settings-modal').style.display = 'flex';
+        }
+
+        function closeSettingsModal() {
+            document.getElementById('settings-modal').style.display = 'none';
+        }
+
+        function saveSettings() {
+            const val = document.getElementById('settings-client-id').value.trim();
+            if (!val || !val.includes('.apps.googleusercontent.com')) {
+                alert('Inserisci un Client ID valido che termini con .apps.googleusercontent.com');
+                return;
+            }
+            localStorage.setItem('audpik_client_id', val);
+            tokenClient = null;
+            localStorage.removeItem('audpik_token');
+            localStorage.removeItem('audpik_token_exp');
+            accessToken = null;
+            tokenExpiresAt = 0;
+            closeSettingsModal();
+            handleAuthClick(true);
+        }
 
         function saveTokenToStorage(token, expiresInSec) {
             accessToken = token;
@@ -1157,10 +1205,12 @@
         }
 
         function initGoogleTokenClient() {
+            const cid = getClientId();
+            if (!cid) return false;
             if (!window.google || !google.accounts || !google.accounts.oauth2) return false;
             if (tokenClient) return true;
             tokenClient = google.accounts.oauth2.initTokenClient({
-                client_id: CLIENT_ID,
+                client_id: cid,
                 scope: SCOPES,
                 callback: async (tokenResponse) => {
                     if (tokenResponse && tokenResponse.access_token) {
@@ -1205,8 +1255,13 @@
                 buildMapsFromTracks(cachedTracks);
                 document.getElementById('status-msg').innerText = hasValidToken
                     ? `Pronti ${allTracks.length} brani dalla cache locale.`
-                    : `Libreria in cache (${allTracks.length} brani). Riconnessione automatica in corso...`;
+                    : `Libreria in cache (${allTracks.length} brani). Clicca Connetti Google Drive.`;
                 switchView(currentView);
+            }
+
+            if (!getClientId()) {
+                document.getElementById('status-msg').innerText = 'Imposta il tuo Google OAuth Client ID cliccando sul pulsante ⚙ Impostazioni.';
+                return;
             }
 
             let attempts = 0;
@@ -1229,6 +1284,10 @@
         };
 
         function handleAuthClick(forceConsent = false, callbackAfter = null) {
+            if (!getClientId()) {
+                openSettingsModal();
+                return;
+            }
             if (callbackAfter) pendingActionAfterAuth = callbackAfter;
             if (!initGoogleTokenClient()) {
                 document.getElementById('status-msg').innerText =
